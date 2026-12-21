@@ -314,7 +314,7 @@
           },
           "category": {
             "type": "string",
-            "description": "Example: \"Snacks\"."
+            "description": "Only items in this category: a category name from listCategories. Example: \"Snacks\"."
           },
           "search": {
             "type": "string",
@@ -362,10 +362,12 @@
         "type": "object",
         "properties": {
           "category": {
-            "type": "string"
+            "type": "string",
+            "description": "Only items in this category: a category name from listCategories."
           },
           "search": {
-            "type": "string"
+            "type": "string",
+            "description": "Only items whose name contains this text."
           },
           "page": {
             "type": "integer",
@@ -409,7 +411,8 @@
         "type": "object",
         "properties": {
           "category": {
-            "type": "string"
+            "type": "string",
+            "description": "Only items in this category: a category name from listCategories."
           },
           "page": {
             "type": "integer",
@@ -496,7 +499,8 @@
         "type": "object",
         "properties": {
           "category": {
-            "type": "string"
+            "type": "string",
+            "description": "Only items in this category: a category name from listCategories."
           },
           "page": {
             "type": "integer",
@@ -651,7 +655,8 @@
               "countryCode",
               "mobileNumber"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: countryCode, mobileNumber. Each field is described below."
           }
         },
         "required": [
@@ -701,7 +706,8 @@
               "phone",
               "customer"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: otp, phone, customer. Each field is described below."
           }
         },
         "required": [
@@ -868,7 +874,8 @@
               "storeType",
               "items"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: storeType, items. Each field is described below."
           }
         },
         "required": [
@@ -1001,7 +1008,8 @@
               "items",
               "shippingDetails"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: items, shippingDetails. Each field is described below."
           }
         },
         "required": [
@@ -1052,7 +1060,8 @@
             "required": [
               "code"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: code. Each field is described below."
           }
         },
         "required": [
@@ -1300,7 +1309,8 @@
               "shippingDetails",
               "paymentMethod"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: items, contact, shippingDetails, paymentMethod. Each field is described below."
           }
         },
         "required": [
@@ -1522,7 +1532,8 @@
               "contact",
               "paymentMethod"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: items, orderBooking, contact, paymentMethod. Each field is described below."
           }
         },
         "required": [
@@ -1756,7 +1767,8 @@
               "contact",
               "paymentMethod"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: items, contact, paymentMethod. Each field is described below."
           }
         },
         "required": [
@@ -1800,7 +1812,8 @@
                 "format": "email"
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Every field is optional. Each field is described below."
           }
         },
         "required": [
@@ -1864,7 +1877,8 @@
               "pending",
               "completed",
               "cancelled"
-            ]
+            ],
+            "description": "Only orders with this status. Leave out for all."
           },
           "page": {
             "type": "integer",
@@ -1905,7 +1919,8 @@
               "pending",
               "completed",
               "cancelled"
-            ]
+            ],
+            "description": "Only orders with this status. Leave out for all."
           },
           "page": {
             "type": "integer",
@@ -2047,7 +2062,8 @@
               "date",
               "employeeId"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: serviceId, date, employeeId. Each field is described below."
           }
         },
         "required": [
@@ -2101,7 +2117,8 @@
               "serviceId",
               "date"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: serviceId, date. Each field is described below."
           }
         },
         "required": [
@@ -2163,7 +2180,8 @@
               "serviceId",
               "weeklyDates"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: employeeId, serviceId, weeklyDates. Each field is described below."
           }
         },
         "required": [
@@ -2218,7 +2236,8 @@
               "date",
               "time"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: serviceId, date, time. Each field is described below."
           }
         },
         "required": [
@@ -2302,7 +2321,8 @@
               "itemId",
               "orderBooking"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: itemId, orderBooking. Each field is described below."
           }
         },
         "required": [
@@ -2462,7 +2482,8 @@
             "required": [
               "type"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: type. Each field is described below."
           }
         },
         "required": [
@@ -2503,7 +2524,8 @@
                 "description": "Default: 24."
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Every field is optional. Each field is described below."
           }
         },
         "required": [
@@ -2618,7 +2640,8 @@
             "required": [
               "url"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Required: url. Each field is described below."
           }
         },
         "required": [
@@ -2683,7 +2706,8 @@
                 "maxLength": 200
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "The request body. Every field is optional. Each field is described below."
           }
         },
         "required": [
