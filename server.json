@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "xyz.virifi.storefront-mcp/now8-storefront",
+  "title": "now8 Storefront",
+  "description": "Build custom websites on a now8 store: catalog, test checkout, API keys, webhooks.",
+  "version": "1.0.0",
+  "websiteUrl": "https://numetric.work",
+  "repository": {
+    "url": "https://github.com/lowwmax/now8-storefront-mcp-connector",
+    "source": "github",
+    "id": "1505380041"
+  },
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/lowwmax/now8-storefront-mcp-connector/main/assets/icon-now8.png",
+      "mimeType": "image/png",
+      "sizes": ["1024x1024"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://storefront-mcp.virifi.xyz/mcp"
+    }
+  ]
+}

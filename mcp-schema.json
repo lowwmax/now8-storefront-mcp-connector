@@ -1,0 +1,2828 @@
+{
+  "serverInfo": {
+    "name": "now8-storefront-mcp",
+    "title": "now8 Storefront",
+    "version": "1.0.0",
+    "websiteUrl": "https://numetric.work",
+    "icons": [
+      {
+        "src": "https://storefront-mcp.virifi.xyz/icon.png",
+        "mimeType": "image/png",
+        "sizes": [
+          "1024x1024"
+        ]
+      }
+    ]
+  },
+  "authentication": {
+    "required": true,
+    "schemes": [
+      "oauth2"
+    ]
+  },
+  "instructions": "now8 Storefront MCP — build-time tools for building a custom website on top of a now8 store (NuMetric e-commerce).\n\nThis MCP is used while BUILDING a site. The finished website calls the now8 Storefront REST API directly from the shopper's browser with a publishable key (X-Now8-Key); it never calls this MCP. The full REST contract is the resource now8://storefront/openapi.yaml — read it before writing site code.\n\nTENANCY: the connected NuMetric account can own several businesses (stores). Every tool acts on the ACTIVE one: call list_businesses, then select_business. You never pass businessId — the MCP fills it in, along with the store's storeId and subdomain where a tool needs them.\n\nBUILD FLOW:\n1. get_store_capabilities — first, always. Store types, currency, languages, payment and shipping modes, features, verified domains, test numbers and the fixed test code, and the pages the site must have.\n2. get_integration_guide for each topic the capabilities checklist mentions.\n3. Read real data: list_products / list_categories / list_plans / get_product.\n4. create_api_key with type=publishable (always a test key). Put that key in the site code. This MCP adopts the same key for its own store calls.\n5. Build the pages. Price carts with quote_cart — never compute totals in the browser.\n6. Test end to end with the shopper tools (request_otp → verify_otp → checkout/bookings). They are TEST MODE ONLY.\n7. Optionally create_webhook_endpoint (test mode) to receive order events. Custom domains are not available through this MCP yet.\n8. Switch the site to a live key only when it goes public (the merchant creates live keys; this MCP never holds them).\n\nCREDENTIALS are injected for you: your NuMetric sign-in for merchant tools, the store's test publishable key for store tools, and the shopper session from verify_otp for shopper tools. Tool results never contain the shopper token. Webhook signing secrets are NEVER returned: create_webhook_endpoint gives a one-time reveal link instead. Pass the link to the user; they open it in the browser they connected this MCP with, see the secret once and put it in their server's environment variables. Never ask for the secret in the chat or put it in client code or a repository.\n\nSIGN-IN: NuMetric keeps ONE session per account. If a tool returns MERCHANT_SESSION_EXPIRED, the account was signed in somewhere else; the user must reconnect. get_session_status shows what the MCP holds.\n\nROLLOUT: a few operations are still reaching every region. If a tool returns ENTITY_NOT_FOUND although the ids came from this store, the route is not live in this store's region yet: tell the user instead of retrying.\n\nSTORE MANAGEMENT (merchant_* tools, when this server enables them): read the selected store's products and stock, and manage its orders, delivery, bookings, subscriptions and customers as its owner. Products, prices and stock are created and edited in NuMetric, not through these tools. The contract is now8://merchant/openapi.yaml.\n- Each tool needs a NuMetric permission on the business (its description says which); PERMISSION_REQUIRED means the user's NuMetric role lacks it.\n- CHANGES ARE TWO-STEP. Call a change tool without confirmToken: nothing changes, you get a preview of exactly what will change and every side effect (invoices, stock, e-invoices, couriers, emails to shoppers). Show that preview to the user in plain words. Only after they say yes, call again with the same arguments plus the confirmToken. Never confirm a change the user has not approved, and never confirm an IRREVERSIBLE one without their explicit yes to that specific change. CONFIRM_STALE means the record changed — show the new preview.\n- Shopper phone numbers and emails are masked unless you pass includeContact=true; ask for them only when the task needs them.\n- NOT_FOUND means \"not in the selected store\". get_session_status lists what can't be done yet, and what to do instead.\n- A separate NuMetric staff user for automation (e.g. integrations@) keeps the owner's own NuMetric session from being signed out.",
+  "tools": [
+    {
+      "name": "list_businesses",
+      "title": "List stores",
+      "description": "List every NuMetric business (store) on the connected account, flagging the active one and whether you have storefront access. Every other tool acts on the ACTIVE store, chosen with select_business.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "select_business",
+      "title": "Select store",
+      "description": "Choose which NuMetric business (store) the session acts on, by id or company name (see list_businesses). Switching ends any shopper session and re-reads capabilities for the new store.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business": {
+            "type": "string",
+            "description": "The business id or company name to activate (from list_businesses)."
+          }
+        },
+        "required": [
+          "business"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_session_status",
+      "title": "Session status",
+      "description": "What this MCP currently holds for you — region and API base, active store, NuMetric sign-in expiry, the test publishable key (fingerprint only), and whether a shopper is signed in. Never returns secret values. Use it to diagnose MERCHANT_SESSION_EXPIRED or NO_PUBLISHABLE_KEY.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "clear_customer_session",
+      "title": "Sign the test shopper out",
+      "description": "Forget the shopper session from verify_otp, e.g. to test the signed-out flow. Affects only this MCP session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_store_profile",
+      "title": "Get the public store profile (name, logo, currency, payment modes)",
+      "description": "Get the public store profile (name, logo, currency, payment modes)\n\nReturns the business-level profile a website needs on every page: company name and logo, currency and\ndecimal places, whether tax is shown, footer note, contact phone, which payment modes and gateway are\nenabled, and the store id. Call it once when the site loads and cache it for the session.\n`domainName` is the store's now8 subdomain label (e.g. `acme` for `acme.now8.store`); it must\nbelong to the store identified by the publishable key.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domainName": {
+            "type": "string",
+            "description": "The store's now8 subdomain label. Example: \"acme\". Optional: defaults to this store’s value from get_store_capabilities."
+          },
+          "storeType": {
+            "type": "string",
+            "enum": [
+              "product",
+              "service",
+              "digital"
+            ],
+            "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get the public store profile (name, logo, currency, payment modes)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_store_settings",
+      "title": "Get storefront settings (theme, delivery, booking hours) by store URL",
+      "description": "Get storefront settings (theme, delivery, booking hours) by store URL\n\nReturns the storefront-level settings: theme colour, font, logo, address, delivery fees and options,\ninternational shipping, working hours and booking rules (service stores), and terms text. Use together with\n`getStoreProfile`. `storeUrl` is the store's canonical URL (its now8 subdomain URL or a verified custom domain).\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storeUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Example: \"https://acme.now8.store\". Optional: defaults to this store’s value from get_store_capabilities."
+          },
+          "storeType": {
+            "type": "string",
+            "enum": [
+              "product",
+              "service",
+              "digital"
+            ],
+            "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get storefront settings (theme, delivery, booking hours) by store URL",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_store_settings_with_staff",
+      "title": "Get storefront settings and the bookable staff list by business id",
+      "description": "Get storefront settings and the bookable staff list by business id\n\nSame settings as `getStoreSettings`, plus the staff members who deliver the store's services (id, name,\nphoto). Service stores use it to show \"choose a specialist\" before calling the Bookings operations.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storeType": {
+            "type": "string",
+            "enum": [
+              "product",
+              "service",
+              "digital"
+            ],
+            "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get storefront settings and the bookable staff list by business id",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_short_url",
+      "title": "Create a short share link for a page of this store",
+      "description": "Create a short share link for a page of this store\n\nReturns a short link for sharing a product or service page. The target URL must be on the store's now8 subdomain or one of its verified domains.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Example: \"https://www.example.com/product-details?id=64b7f0c2a1d3e4f5a6b7c8d9\"."
+          },
+          "storeName": {
+            "type": "string",
+            "description": "Host (with scheme) the short link is served from. Example: \"https://www.example.com\"."
+          }
+        },
+        "required": [
+          "url",
+          "storeName"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Create a short share link for a page of this store",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "resolve_short_url",
+      "title": "Resolve a short link to its full URL",
+      "description": "Resolve a short link to its full URL\n\nThe site's `/shortUrl/:shortId` page calls this and then navigates to the returned URL.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shortId": {
+            "type": "string",
+            "description": "Example: \"k3J9xQ\"."
+          }
+        },
+        "required": [
+          "shortId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Resolve a short link to its full URL",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_products",
+      "title": "List or search the store's products or services",
+      "description": "List or search the store's products or services\n\nLists the items published to the online store — physical products (`itemType=Product`) or bookable services\n(`itemType=Service`) — optionally filtered by category or a name search, paginated. Use `getProduct` for a\nsingle item's full detail (e.g. a shared link), `getVariant` for a chosen variant's price and stock, and\n`listCategories` to build category navigation.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itemType": {
+            "type": "string",
+            "enum": [
+              "Product",
+              "Service"
+            ],
+            "description": "Default: \"Product\"."
+          },
+          "category": {
+            "type": "string",
+            "description": "Example: \"Snacks\"."
+          },
+          "search": {
+            "type": "string",
+            "description": "Case-insensitive match on the item name. Example: \"protein\"."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List or search the store's products or services",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_digital_products",
+      "title": "List digital products (digital stores)",
+      "description": "List digital products (digital stores)\n\nLists digital products that are available online, for digital stores. Subscription plans are listed separately by `listPlans`.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List digital products (digital stores)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_bundles",
+      "title": "List bundle products (items made of other items)",
+      "description": "List bundle products (items made of other items)\n\nLists \"complex\" products — bundles or combos built from other products — published to the online store.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List bundle products (items made of other items)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_variant",
+      "title": "Get price, stock and images for one variant of a product",
+      "description": "Get price, stock and images for one variant of a product\n\nCall when the shopper picks a variant combination (e.g. size and flavour) to show its price, availability and images.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The variant name exactly as listed in the product's `variants[].name`. Example: \"Large / Chocolate\"."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "required": [
+          "productId",
+          "variant"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get price, stock and images for one variant of a product",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_plans",
+      "title": "List subscription plans (digital stores)",
+      "description": "List subscription plans (digital stores)\n\nLists the recurring plans a shopper can subscribe to, with price, currency and billing period. Buying a plan uses `createDigitalOrder` with the embedded card flow (see `getIntegrationGuide` topic `card-payments`).\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List subscription plans (digital stores)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_product",
+      "title": "Get one product or service with full detail",
+      "description": "Get one product or service with full detail\n\nReturns a single published item — use it for product-detail pages and shared links, instead of loading the\nwhole catalog and searching it in the browser.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "required": [
+          "productId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get one product or service with full detail",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_categories",
+      "title": "List the categories that have items in the online store",
+      "description": "List the categories that have items in the online store\n\nReturns the categories shoppers can browse, with how many visible items each has, sorted by name. A category\nnever leads to an empty page. Pass one to `listProducts`, `listDigitalProducts` or `listBundles` as `category`.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "product",
+              "service",
+              "digital",
+              "bundle"
+            ],
+            "description": "Only this kind of item. Default is every kind."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List the categories that have items in the online store",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "request_otp",
+      "title": "Send a login code by SMS to a shopper's mobile number",
+      "description": "Send a login code by SMS to a shopper's mobile number\n\nStep 1 of shopper login. Sends a 6-digit one-time code to the mobile number (valid 5 minutes) and returns the\n`customerId` to pass to `verifyOtp`. Creates the shopper record the first time a number is used; for an\nexisting shopper it never changes stored details. In test mode no SMS is sent — use a test number and the\nfixed code from `getStoreCapabilities`.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "storeType": {
+                "type": "string",
+                "enum": [
+                  "product",
+                  "service",
+                  "digital"
+                ],
+                "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+              },
+              "countryCode": {
+                "type": "string",
+                "description": "Dialling code without '+'. Example: \"962\"."
+              },
+              "mobileNumber": {
+                "type": "string",
+                "description": "National number without leading zero. Example: \"790000001\"."
+              },
+              "name": {
+                "type": "string",
+                "description": "Used only when creating a new shopper. Example: \"Lina Haddad\"."
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "Used only when creating a new shopper."
+              }
+            },
+            "required": [
+              "countryCode",
+              "mobileNumber"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Send a login code by SMS to a shopper's mobile number",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "verify_otp",
+      "title": "Exchange the SMS code for a shopper session token",
+      "description": "Exchange the SMS code for a shopper session token\n\nStep 2 of shopper login. On success returns a session `token` (valid 30 minutes) and the shopper profile.\nTest mode also returns the same value as `otpToken`; always use `token`.\nSend the token as `Authorization: Bearer` (with `X-Now8-Key`) on Orders, Subscriptions, order-creation and\nbooking-change calls. When it expires, repeat the login.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "otp": {
+                "type": "string",
+                "pattern": "^[0-9]{6}$",
+                "description": "Example: \"048213\"."
+              },
+              "phone": {
+                "type": "string",
+                "description": "The same mobileNumber sent to requestOtp. Example: \"790000001\"."
+              },
+              "customer": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              }
+            },
+            "required": [
+              "otp",
+              "phone",
+              "customer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Exchange the SMS code for a shopper session token",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_current_customer",
+      "title": "Get the signed-in shopper (restore a session)",
+      "description": "Get the signed-in shopper (restore a session)\n\nValidates the session token and returns the shopper profile. Call on page load when a token is stored; on `401 session_expired` clear it and show login.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get the signed-in shopper (restore a session)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "quote_cart",
+      "title": "Price a cart on the server (lines, tax, discount, shipping, total)",
+      "description": "Price a cart on the server (lines, tax, discount, shipping, total)\n\nThe only correct way to show a cart or checkout total. Send item ids and quantities; the server looks up\ncurrent prices and tax, applies the discount code and, when an address is given, the shipping fee. Display\nthe returned numbers as-is. Order-creation calls compute the same totals again and charge that amount.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "storeType": {
+                "type": "string",
+                "enum": [
+                  "product",
+                  "service",
+                  "digital"
+                ],
+                "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "variant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Variant name, for products with variants. Example: \"Large / Chocolate\"."
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Example: 2."
+                    },
+                    "isPlan": {
+                      "type": "boolean",
+                      "description": "true when itemId is a subscription plan."
+                    }
+                  },
+                  "required": [
+                    "itemId",
+                    "quantity"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "discountCode": {
+                "type": "string",
+                "description": "Example: \"WELCOME10\"."
+              },
+              "customerNumber": {
+                "type": "string",
+                "description": "Mobile number, for per-customer discount limits."
+              },
+              "shippingDetails": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "storeType",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Price a cart on the server (lines, tax, discount, shipping, total)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "quote_shipping",
+      "title": "Get the delivery fee for an address (product stores)",
+      "description": "Get the delivery fee for an address (product stores)\n\nReturns the delivery fee for the cart and address, using the store's delivery provider (Aramex, Careem or a flat fee). `quoteCart` already includes this when an address is given; call this directly only to show the fee before the cart is final.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\". Optional: defaults to this store’s value from get_store_capabilities."
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "variant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Variant name, for products with variants. Example: \"Large / Chocolate\"."
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Example: 2."
+                    },
+                    "isPlan": {
+                      "type": "boolean",
+                      "description": "true when itemId is a subscription plan."
+                    }
+                  },
+                  "required": [
+                    "itemId",
+                    "quantity"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "shippingDetails": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "items",
+              "shippingDetails"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get the delivery fee for an address (product stores)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "apply_discount_code",
+      "title": "Check a discount code and show what it gives",
+      "description": "Check a discount code and show what it gives\n\nValidates a code for this shopper and returns its type and value, for display. The discount itself is applied by `quoteCart` and order creation — pass the same code there.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Example: \"WELCOME10\"."
+              },
+              "customerNumber": {
+                "type": "string",
+                "description": "Shopper mobile number (per-customer limits). Example: \"790000001\"."
+              },
+              "storeType": {
+                "type": "string",
+                "enum": [
+                  "product",
+                  "service",
+                  "digital"
+                ],
+                "description": "`product` = retail with shipping, `service` = bookable services with staff and time slots, `digital` = digital products and subscription plans."
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Check a discount code and show what it gives",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_product_order",
+      "title": "Place an order in a product store",
+      "description": "Place an order in a product store\n\nCreates the order for the signed-in shopper. The server prices the items, discount and shipping itself (the\nsame as `quoteCart`). For `paymentMethod: gateway` the response contains `redirectUrl` — send the browser there;\nafter payment the shopper returns to `https://<verified-domain>/payment-confirm?transactionId=…` where the site\ncalls `getPaymentStatus`. For `cash_on_delivery` the order is created immediately.\nTest mode: gateway payments go to the sandbox.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "variant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Variant name, for products with variants. Example: \"Large / Chocolate\"."
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Example: 2."
+                    },
+                    "isPlan": {
+                      "type": "boolean",
+                      "description": "true when itemId is a subscription plan."
+                    }
+                  },
+                  "required": [
+                    "itemId",
+                    "quantity"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "contact": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Example: \"Lina Haddad\"."
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "description": "Example: \"lina@example.com\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "Example: \"962\"."
+                  },
+                  "mobileNumber": {
+                    "type": "string",
+                    "description": "Example: \"790000001\"."
+                  }
+                },
+                "required": [
+                  "name",
+                  "email"
+                ],
+                "additionalProperties": false
+              },
+              "shippingDetails": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "billingAddress": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "sameAsBilling": {
+                "type": "boolean",
+                "description": "Default: true."
+              },
+              "instruction": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Order notes, if the store enables them."
+              },
+              "paymentMethod": {
+                "type": "string",
+                "enum": [
+                  "cash_on_delivery",
+                  "pay_at_venue",
+                  "gateway"
+                ],
+                "description": "`cash_on_delivery` (product stores), `pay_at_venue` (service stores) or `gateway` (card via the store's gateway, returns `redirectUrl`)."
+              },
+              "discountCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items",
+              "contact",
+              "shippingDetails",
+              "paymentMethod"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Place an order in a product store",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_service_order",
+      "title": "Book and pay for services (service stores)",
+      "description": "Book and pay for services (service stores)\n\nCreates a booking order. Get a free slot first with the Bookings operations (`getStaffSlots` or\n`getAnyStaffSlots`), then send the chosen staff member, date and slot here. The server re-checks the slot\nand prices the services. `pay_at_venue` confirms without payment; `gateway` returns `redirectUrl`.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "variant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Variant name, for products with variants. Example: \"Large / Chocolate\"."
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Example: 2."
+                    },
+                    "isPlan": {
+                      "type": "boolean",
+                      "description": "true when itemId is a subscription plan."
+                    }
+                  },
+                  "required": [
+                    "itemId",
+                    "quantity"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "orderBooking": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string",
+                      "format": "date",
+                      "description": "Example: \"2026-10-12\"."
+                    },
+                    "employeeId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "orderBookingTimeSlot": {
+                      "type": "object",
+                      "properties": {
+                        "startTime": {
+                          "type": "string",
+                          "description": "Example: \"10:00\"."
+                        },
+                        "endTime": {
+                          "type": "string",
+                          "description": "Example: \"10:45\"."
+                        }
+                      },
+                      "required": [
+                        "startTime",
+                        "endTime"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    }
+                  },
+                  "required": [
+                    "date",
+                    "employeeId",
+                    "orderBookingTimeSlot",
+                    "itemId"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "One entry per booked service."
+              },
+              "contact": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Example: \"Lina Haddad\"."
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "description": "Example: \"lina@example.com\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "Example: \"962\"."
+                  },
+                  "mobileNumber": {
+                    "type": "string",
+                    "description": "Example: \"790000001\"."
+                  }
+                },
+                "required": [
+                  "name",
+                  "email"
+                ],
+                "additionalProperties": false
+              },
+              "billingAddress": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paymentMethod": {
+                "type": "string",
+                "enum": [
+                  "cash_on_delivery",
+                  "pay_at_venue",
+                  "gateway"
+                ],
+                "description": "`cash_on_delivery` (product stores), `pay_at_venue` (service stores) or `gateway` (card via the store's gateway, returns `redirectUrl`)."
+              },
+              "discountCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items",
+              "orderBooking",
+              "contact",
+              "paymentMethod"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Book and pay for services (service stores)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_digital_order",
+      "title": "Buy digital products or subscribe to a plan (digital stores)",
+      "description": "Buy digital products or subscribe to a plan (digital stores)\n\nOne-off digital products use the redirect gateway flow (`redirectUrl`). Subscription plans use the embedded\ncard flow: `getCardCaptureContext` → card fields → `setupPayerAuth` → `enrollPayerAuth` (3-D Secure) → this\ncall with the card token and the authentication result. A plan's price comes from the plan itself. If the\nresponse has `paymentPending: true`, poll `listDigitalOrders` until the payment settles.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "itemId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                    },
+                    "variant": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Variant name, for products with variants. Example: \"Large / Chocolate\"."
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Example: 2."
+                    },
+                    "isPlan": {
+                      "type": "boolean",
+                      "description": "true when itemId is a subscription plan."
+                    }
+                  },
+                  "required": [
+                    "itemId",
+                    "quantity"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "contact": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Example: \"Lina Haddad\"."
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "description": "Example: \"lina@example.com\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "Example: \"962\"."
+                  },
+                  "mobileNumber": {
+                    "type": "string",
+                    "description": "Example: \"790000001\"."
+                  }
+                },
+                "required": [
+                  "name",
+                  "email"
+                ],
+                "additionalProperties": false
+              },
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "companyName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ownerEmail": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "billingAddress": {
+                "type": "object",
+                "properties": {
+                  "addressTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"Home\"."
+                  },
+                  "addressLine1": {
+                    "type": "string",
+                    "description": "Example: \"12 Rainbow Street\"."
+                  },
+                  "addressLine2": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "Example: \"Amman\"."
+                  },
+                  "stateCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"AM\"."
+                  },
+                  "postalCode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Example: \"11181\"."
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2. Example: \"JO\"."
+                  },
+                  "lat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 31.9539."
+                  },
+                  "lng": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Example: 35.9106."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paymentMethod": {
+                "type": "string",
+                "enum": [
+                  "cash_on_delivery",
+                  "pay_at_venue",
+                  "gateway"
+                ],
+                "description": "`cash_on_delivery` (product stores), `pay_at_venue` (service stores) or `gateway` (card via the store's gateway, returns `redirectUrl`)."
+              },
+              "discountCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "card": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "Transient card token."
+                  },
+                  "expirationMonth": {
+                    "type": "string",
+                    "description": "Example: \"07\"."
+                  },
+                  "expirationYear": {
+                    "type": "string",
+                    "description": "Example: \"2029\"."
+                  },
+                  "cardHolderName": {
+                    "type": "string",
+                    "description": "Example: \"Lina Haddad\"."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Subscription plans only — from the Microform and 3-D Secure steps. Omit when `hasSavedCard` is true."
+              },
+              "consumerAuthenticationInformation": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "Subscription plans only — from `enrollPayerAuth`, unchanged."
+              },
+              "subscriptionStartDate": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "items",
+              "contact",
+              "paymentMethod"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Buy digital products or subscribe to a plan (digital stores)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "update_digital_order",
+      "title": "Update company name or owner email on an unfinished digital order",
+      "description": "Update company name or owner email on an unfinished digital order\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "companyName": {
+                "type": "string",
+                "description": "Example: \"Haddad Trading\"."
+              },
+              "ownerEmail": {
+                "type": "string",
+                "format": "email"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "orderId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Update company name or owner email on an unfinished digital order",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_payment_status",
+      "title": "Get the result of a card payment (for the /payment-confirm page)",
+      "description": "Get the result of a card payment (for the /payment-confirm page)\n\nAfter a redirect-gateway payment the shopper lands on `https://<verified-domain>/payment-confirm?transactionId=…`.\nThat page calls this with the `transactionId` and shows success, pending or failure. `Pending` can last a few\nseconds — poll every 2 seconds for up to 30 seconds. On `Declined`/`Failed` offer `regeneratePaymentLink`.\n\nCredentials: the store’s test publishable key, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          }
+        },
+        "required": [
+          "transactionId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get the result of a card payment (for the /payment-confirm page)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_product_orders",
+      "title": "List the signed-in shopper's product orders",
+      "description": "List the signed-in shopper's product orders\n\nNewest first. The shopper is taken from the session token. Use for the \"My orders\" page of a product store.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List the signed-in shopper's product orders",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_service_orders",
+      "title": "List the signed-in shopper's bookings",
+      "description": "List the signed-in shopper's bookings\n\nNewest first, with the booked staff member, date and time of each service.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List the signed-in shopper's bookings",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_digital_orders",
+      "title": "List the signed-in shopper's digital orders and subscriptions",
+      "description": "List the signed-in shopper's digital orders and subscriptions\n\nNewest first. Subscription orders include `subscription` (status, next billing date) — use its `id` with `cancelSubscription`.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List the signed-in shopper's digital orders and subscriptions",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_shipment_status",
+      "title": "Track the delivery of a product order",
+      "description": "Track the delivery of a product order\n\nReturns the latest tracking status from the delivery provider (Aramex or Careem) for one of the shopper's orders.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "Order id. Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Track the delivery of a product order",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_staff_slots",
+      "title": "List free time slots for one staff member on a date",
+      "description": "List free time slots for one staff member on a date\n\nReturns start times (`HH:mm`, store local time) when the chosen staff member can perform the service on the\ndate. Staff come from `getStoreSettingsWithStaff`. To let the store pick anyone, use `getAnyStaffSlots`.\nWhen rescheduling, pass `type: reschedule` and the `orderId` so the shopper's own booking does not block itself.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "storeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Optional: defaults to this store’s value from get_store_capabilities. Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "serviceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "description": "Example: \"2026-10-12\"."
+              },
+              "time": {
+                "type": "string",
+                "description": "Shopper's current local time (HH:mm) — past slots today are hidden. Example: \"09:30\"."
+              },
+              "employeeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reschedule"
+                ]
+              },
+              "orderId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              }
+            },
+            "required": [
+              "serviceId",
+              "date",
+              "employeeId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List free time slots for one staff member on a date",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_any_staff_slots",
+      "title": "List free time slots with any available staff member",
+      "description": "List free time slots with any available staff member\n\nLike `getStaffSlots` but across all staff who perform the service. After the shopper picks a time, call `assignAnyStaff` to get the staff member to book.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "storeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Optional: defaults to this store’s value from get_store_capabilities. Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "serviceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "description": "Example: \"2026-10-12\"."
+              },
+              "time": {
+                "type": "string",
+                "description": "Shopper's current local time (HH:mm) — past slots today are hidden. Example: \"09:30\"."
+              }
+            },
+            "required": [
+              "serviceId",
+              "date"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List free time slots with any available staff member",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_weekly_availability",
+      "title": "Which days in a week have any free slot",
+      "description": "Which days in a week have any free slot\n\nUse to grey out fully booked days in a date picker before asking for slots.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "employeeId": {
+                "type": "string",
+                "description": "A staff id or `any`."
+              },
+              "storeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Optional: defaults to this store’s value from get_store_capabilities. Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "serviceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "time": {
+                "type": "string",
+                "description": "Shopper's current local time (HH:mm). Example: \"09:30\"."
+              },
+              "weeklyDates": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "description": "Example: [\"2026-10-12\",\"2026-10-13\",\"2026-10-14\"]."
+              }
+            },
+            "required": [
+              "employeeId",
+              "serviceId",
+              "weeklyDates"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Which days in a week have any free slot",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "assign_any_staff",
+      "title": "Pick the staff member for an \"any staff\" slot",
+      "description": "Pick the staff member for an \"any staff\" slot\n\nAfter the shopper chooses a time from `getAnyStaffSlots`, returns the staff member id to put in the booking.\n\nCredentials: the store’s test publishable key, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "storeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Optional: defaults to this store’s value from get_store_capabilities. Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "serviceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "description": "Example: \"2026-10-12\"."
+              },
+              "time": {
+                "type": "string",
+                "description": "The chosen start time (HH:mm). Example: \"10:00\"."
+              }
+            },
+            "required": [
+              "serviceId",
+              "date",
+              "time"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Pick the staff member for an \"any staff\" slot",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "reschedule_booking",
+      "title": "Move one of the shopper's bookings to another slot",
+      "description": "Move one of the shopper's bookings to another slot\n\nGet a free slot with `getStaffSlots` (with `type: reschedule`), then send it here.\n\nCredentials: the store’s test publishable key plus the shopper session from verify_otp, injected automatically. TEST MODE ONLY: runs with a test key, after get_store_capabilities, and only when this server enables shopper tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$",
+            "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$",
+                "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+              },
+              "orderBooking": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Example: \"2026-10-12\"."
+                  },
+                  "employeeId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{24}$",
+                    "description": "A NuMetric record id (24 hex characters). Example: \"64b7f0c2a1d3e4f5a6b7c8d9\"."
+                  },
+                  "orderBookingTimeSlot": {
+                    "type": "object",
+                    "properties": {
+                      "startTime": {
+                        "type": "string",
+                        "description": "Example: \"10:00\"."
+                      },
+                      "endTime": {
+                        "type": "string",
+                        "description": "Example: \"10:45\"."
+                      }
+                    },
+                    "required": [
+                      "startTime",
+                      "endTime"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "date",
+                  "employeeId",
+                  "orderBookingTimeSlot"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "itemId",
+              "orderBooking"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "orderId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Move one of the shopper's bookings to another slot",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_store_capabilities",
+      "title": "Describe what this store supports — call this first",
+      "description": "Describe what this store supports — call this first\n\nReturns everything an agent needs to plan a website for this store: store types (product, service,\ndigital), region and API base URL, currency and decimal places, languages, enabled payment modes and\ngateway, shipping provider, feature flags (variants, bookings, subscriptions, discounts), verified domains,\nexisting API key ids, test-mode settings (test phone numbers and fixed OTP), and a checklist of the pages the\nsite must implement with the operations each page uses.\n\nNext: call `getIntegrationGuide` for each topic the checklist mentions, then `listProducts` to see real data.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Describe what this store supports — call this first",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get_integration_guide",
+      "title": "Get the integration guide and code snippets for one topic",
+      "description": "Get the integration guide and code snippets for one topic\n\nReturns a Markdown guide plus ready-to-adapt code snippets for one integration topic, and the operations\ninvolved. Use it before writing the code for that part of the site.\n\nTopics: `auth` (OTP login and session handling), `catalog`, `checkout` (cart, `quoteCart`, order creation),\n`payments` (redirect gateways and the `/payment-confirm` page), `card-payments` (Microform + 3-D Secure),\n`booking` (service stores), `subscriptions`, `webhooks` (signature verification), `test-mode`, `i18n` (Arabic/RTL).\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "auth",
+              "catalog",
+              "checkout",
+              "payments",
+              "card-payments",
+              "booking",
+              "subscriptions",
+              "webhooks",
+              "test-mode",
+              "i18n"
+            ],
+            "description": "Example: \"checkout\"."
+          },
+          "framework": {
+            "type": "string",
+            "enum": [
+              "javascript",
+              "typescript",
+              "react",
+              "nextjs",
+              "vue",
+              "angular"
+            ],
+            "description": "Preferred snippet flavour. Defaults to plain `fetch` JavaScript. Example: \"react\"."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ],
+            "description": "Language for names, descriptions and messages. Arabic content should be rendered right-to-left. Default: \"en\"."
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Get the integration guide and code snippets for one topic",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_api_keys",
+      "title": "List the store's API keys (secrets are never returned)",
+      "description": "List the store's API keys (secrets are never returned)\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List the store's API keys (secrets are never returned)",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_api_key",
+      "title": "Create a publishable or secret key",
+      "description": "Create a publishable or secret key\n\nCreates a key and returns its full value **once**. Store it immediately — it cannot be retrieved again.\nPut publishable keys (`pk_…`) in website code; keep secret keys (`sk_…`) on a server only.\nUse `mode: test` while building.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "publishable",
+                  "secret"
+                ],
+                "description": "Example: \"publishable\"."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 60,
+                "description": "A label to recognise the key later. Example: \"Main website\"."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Create a publishable or secret key",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "rotate_api_key",
+      "title": "Replace a key with a new value",
+      "description": "Replace a key with a new value\n\nIssues a new value for the key and keeps the old value working for `graceHours` (default 24) so the site can be redeployed without downtime. Returns the new value once.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyId": {
+            "type": "string",
+            "description": "Example: \"key_2b9e41\"."
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "graceHours": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 168,
+                "description": "Default: 24."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "keyId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Replace a key with a new value",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "revoke_api_key",
+      "title": "Revoke a key immediately",
+      "description": "Revoke a key immediately\n\nThe key stops working at once. A secret key cannot revoke itself — use another secret key or a merchant token.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyId": {
+            "type": "string",
+            "description": "Example: \"key_2b9e41\"."
+          }
+        },
+        "required": [
+          "keyId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Revoke a key immediately",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_webhook_endpoints",
+      "title": "List webhook endpoints",
+      "description": "List webhook endpoints\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List webhook endpoints",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "create_webhook_endpoint",
+      "title": "Register an HTTPS endpoint to receive events",
+      "description": "Register an HTTPS endpoint to receive events\n\nRegisters a URL that receives a `POST` for each subscribed event. The response includes the endpoint's\nsigning secret **once**; use it to verify the `Now8-Signature` header (see `getIntegrationGuide` topic\n`webhooks`). It cannot be shown or rotated later: if it is lost, create a new webhook with the same URL,\nswitch the receiver to the new secret, then delete the old webhook.\n\n`mode` is fixed at creation. A `live` webhook needs a merchant token with the `setting: edit` permission\nor a live secret key; a test secret key can create only `test` webhooks. A store can have at most 10\nwebhooks.\n\nDelivery: the receiver must answer 2xx within 10 seconds. Failed deliveries are retried up to 12 times\nover 72 hours (after 1 min, 5 min, 30 min, 2 h, 6 h, then every 12 h) and stop only on a 2xx or when the\nwebhook is disabled or deleted.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048,
+                "description": "Must be a public `https://` address. Example: \"https://www.example.com/api/now8-webhook\"."
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "*",
+                    "order.created",
+                    "order.paid",
+                    "order.status_changed",
+                    "shipment.updated",
+                    "booking.created"
+                  ],
+                  "description": "An event to subscribe to, or `*` for every event. More events (payments, booking changes, subscriptions) are planned."
+                },
+                "minItems": 1,
+                "description": "The events to receive. Defaults to `[\"*\"]` (every event)."
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "Default: true."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Register an HTTPS endpoint to receive events",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "update_webhook_endpoint",
+      "title": "Change an endpoint's URL, events, description or enabled state",
+      "description": "Change an endpoint's URL, events, description or enabled state\n\nSend at least one field. `mode` cannot be changed.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhookId": {
+            "type": "string",
+            "pattern": "^whk_[0-9a-f]{12}$",
+            "description": "Example: \"whk_8d03aa51c0e2\"."
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "*",
+                    "order.created",
+                    "order.paid",
+                    "order.status_changed",
+                    "shipment.updated",
+                    "booking.created"
+                  ],
+                  "description": "An event to subscribe to, or `*` for every event. More events (payments, booking changes, subscriptions) are planned."
+                },
+                "minItems": 1
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "`false` stops deliveries, including retries of earlier events."
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "webhookId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Change an endpoint's URL, events, description or enabled state",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "delete_webhook_endpoint",
+      "title": "Delete a webhook endpoint",
+      "description": "Delete a webhook endpoint\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhookId": {
+            "type": "string",
+            "pattern": "^whk_[0-9a-f]{12}$",
+            "description": "Example: \"whk_8d03aa51c0e2\"."
+          }
+        },
+        "required": [
+          "webhookId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Delete a webhook endpoint",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "send_test_webhook_event",
+      "title": "Send a test event to an endpoint",
+      "description": "Send a test event to an endpoint\n\nSends one signed `webhook.test` event to this endpoint right away (even if it is disabled) and returns the\ndelivery, including the receiver's HTTP status, so the receiver and its signature check can be verified end\nto end. A test event is not retried.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhookId": {
+            "type": "string",
+            "pattern": "^whk_[0-9a-f]{12}$",
+            "description": "Example: \"whk_8d03aa51c0e2\"."
+          }
+        },
+        "required": [
+          "webhookId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "Send a test event to an endpoint",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list_webhook_deliveries",
+      "title": "List recent delivery attempts for an endpoint",
+      "description": "List recent delivery attempts for an endpoint\n\nNewest first. Use it to debug a receiver that is failing signature checks or returning errors.\n\nCredentials: your NuMetric sign-in, injected automatically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhookId": {
+            "type": "string",
+            "pattern": "^whk_[0-9a-f]{12}$",
+            "description": "Example: \"whk_8d03aa51c0e2\"."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: 1."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default: 20."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed"
+            ],
+            "description": "Only deliveries in this state."
+          }
+        },
+        "required": [
+          "webhookId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "title": "List recent delivery attempts for an endpoint",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "name": "storefront-openapi",
+      "title": "now8 Storefront API (OpenAPI 3.1)",
+      "uri": "now8://storefront/openapi.yaml",
+      "description": "The REST contract the finished website calls from the browser. Read it before writing site code.",
+      "mimeType": "application/yaml"
+    }
+  ],
+  "prompts": []
+}
