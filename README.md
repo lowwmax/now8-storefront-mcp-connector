@@ -10,6 +10,7 @@
 [![Auth](https://img.shields.io/badge/auth-OAuth%202.1%20%2B%20PKCE-green)](#authentication)
 [![Test mode](https://img.shields.io/badge/orders-test%20mode%20only-orange)](#safe-by-design)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![now8 Storefront: Add to Replit](assets/add-to-replit.svg)](https://replit.com/integrations?mcp=eyJkaXNwbGF5TmFtZSI6Im5vdzggU3RvcmVmcm9udCIsImJhc2VVcmwiOiJodHRwczovL3N0b3JlZnJvbnQtbWNwLnZpcmlmaS54eXovbWNwIn0=)
 
 [Website](https://numetric.work) · [Privacy](https://help.numetric.work/en/articles/12888838-privacy-policy) · [Terms](https://help.numetric.work/en/articles/12888765-terms-and-conditions) · [Support](https://help.numetric.work)
 
@@ -68,6 +69,13 @@ claude mcp add --transport http now8-storefront https://storefront-mcp.virifi.xy
   }
 }
 ```
+
+### Replit
+
+Click **[Add to Replit](https://replit.com/integrations?mcp=eyJkaXNwbGF5TmFtZSI6Im5vdzggU3RvcmVmcm9udCIsImJhc2VVcmwiOiJodHRwczovL3N0b3JlZnJvbnQtbWNwLnZpcmlmaS54eXovbWNwIn0=)**, or in Replit go to Settings → **Integrations** → **Your integrations** →
+**Add custom** → **Add personal MCP server** and paste the endpoint above. Click **Test & save**, then
+**Authorize** and sign in with your NuMetric account. Replit Agent can then use the tools while it
+builds your site.
 
 ### Any other MCP client
 
